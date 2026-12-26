@@ -43,6 +43,7 @@ pub struct CallWindow {
     question: bool,
     /// Ход в работе (распознавание, модель): окно не закрываем.
     thinking: bool,
+    pub(crate) chatgpt: bool,
     was_playing: bool,
     speech_end: Option<Instant>,
     /// Движок закончил: доиграть буфер и закрыть.
@@ -61,6 +62,7 @@ impl CallWindow {
             answered: false,
             question: false,
             thinking: false,
+            chatgpt: false,
             was_playing: false,
             speech_end: None,
             ending: None,
@@ -127,6 +129,8 @@ impl CallWindow {
     /// Текущая длина окна тишины.
     pub fn window(&self) -> Duration {
         match self.follow_up {
+            // Allow short WebRTC packet gaps even in single-turn mode.
+            Some((f, _)) if self.chatgpt && self.answered => f.max(Duration::from_millis(650)),
             Some((f, q)) if self.answered => (if self.question { q } else { f }) + TAIL_GRACE,
             _ => self.idle,
         }
@@ -157,6 +161,9 @@ impl CallWindow {
             return out;
         }
         let from = match self.speech_end {
+            // Raw microphone levels include room noise. ChatGPT signals a
+            // real new turn via thinking, which holds the call open above.
+            Some(e) if self.chatgpt && self.in_follow_up() => e,
             Some(e) if self.answered => e.max(last_voice),
             _ => last_voice,
         };
@@ -180,6 +187,22 @@ mod tests {
 
     fn window(t0: Instant) -> CallWindow {
         CallWindow::new(t0, 900 * S, 25 * S, LEAD)
+    }
+
+    #[test]
+    fn chatgpt_noise_does_not_extend_window() {
+        for seconds in [0, 3] {
+            let t = Instant::now();
+            let mut w = window(t);
+            w.chatgpt = true;
+            w.on_follow_up(seconds * S, 12 * S);
+            w.on_audio();
+            w.tick(t, true, t);
+            w.tick(t + S, false, t);
+            let stop = t + S + LEAD + (seconds * S).max(Duration::from_millis(650));
+            assert_eq!(w.tick(stop, false, stop).close, None);
+            assert_eq!(w.tick(stop + Duration::from_millis(1), false, stop).close.as_deref(), Some("follow_up_end"));
+        }
     }
 
     #[test]

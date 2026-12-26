@@ -212,6 +212,7 @@ pub fn router(rt: Arc<Runtime>, token: String) -> Router {
         .route("/api/timezones", get(timezones_get))
         .route("/api/location", get(location_get).post(location_set))
         .route("/api/location/search", get(location_search))
+        .route("/api/vosk", get(vosk_get).post(vosk_set))
         .route("/api/settings", get(settings_get).post(settings_set))
         .route("/api/restart", axum::routing::post(restart))
         .route("/api/sysmon", get(sysmon_get))
@@ -1237,6 +1238,16 @@ async fn voices_gemini(State(ctx): State<Ctx>) -> Response {
     match r {
         Ok(v) => Json(json!(v)).into_response(),
         Err(e) => bad(crate::bundles::reason_text(&format!("{e:#}"))),
+    }
+}
+
+async fn vosk_get(State(ctx): State<Ctx>) -> Json<Value> {
+    Json(ctx.rt.vosk.status(&ctx.rt))
+}
+async fn vosk_set(State(ctx): State<Ctx>, Json(options): Json<crate::engine::offline_de::Options>) -> Response {
+    match crate::engine::offline_de::update(&ctx.rt, options).await {
+        Ok(()) => Json(ctx.rt.vosk.status(&ctx.rt)).into_response(),
+        Err(e) => bad(e),
     }
 }
 

@@ -375,6 +375,30 @@ pub async fn run(cfg: Arc<ChatGptConfig>, params: CallParams, io: &mut EngineIo)
                     break;
                 }
                 DcEvent::Error(kind) => { let _ = io.evt_tx.send(ServerMsg::Error { message: kind }).await; }
+                DcEvent::UserCommand(command) => {
+                    let rt = &params.rt;
+                    if cfg.dot_id.is_some() || !rt.cfg.assistant.local_commands {
+                        continue;
+                    }
+                    let tb = crate::tools::Toolbox::new(Arc::clone(rt), &params.device_id, false);
+                    if !tb.accepts(&command) {
+                        continue;
+                    }
+                    // Only saved stations. No catalog requests for fragments of speech.
+                    if let crate::intents::Intent::PlayRadio { query, .. } = &command {
+                        let stations = rt.media.stations();
+                        if !rt.cfg.media.enabled || stations.is_empty() || (!query.is_empty()
+                            && !stations.iter().any(|s| std::iter::once(&s.name).chain(&s.aliases)
+                                .any(|n| crate::radio::words(n) == crate::radio::words(query)))) {
+                            continue;
+                        }
+                    }
+                    let _ = io.evt_tx.send(ServerMsg::Interrupt).await;
+                    let _ = tb.run(command, "en").await;
+                    tracing::info!("ChatGPT: local command handled");
+                    end_reason = "local_command".into();
+                    break;
+                }
                 DcEvent::Other(_) => {}
             },
             frame = io.mic_rx.recv() => {

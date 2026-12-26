@@ -129,6 +129,8 @@ pub struct ErrorEntry {
 pub struct Runtime {
     pub cfg: Arc<Config>,
     pub state: StateDir,
+    pub(crate) vosk: crate::engine::offline_de::Panel,
+    night_override: Mutex<Option<(bool, bool, std::time::Instant)>>,
     tz: RwLock<TimeZone>,
     tz_name: Mutex<String>,
     base_tz_name: String,
@@ -275,6 +277,8 @@ impl Runtime {
                 }
             });
         Ok(Arc::new(Self {
+            vosk: crate::engine::offline_de::Panel::load(&state),
+            night_override: Mutex::new(None),
             timers: Arc::new(Timers::new(
                 state.clone(),
                 tz.clone(),
@@ -587,7 +591,21 @@ impl Runtime {
 
     /// Сейчас ночь по [night] (и он включён).
     pub fn is_night(&self) -> bool {
-        self.night_at(jiff::Timestamp::now())
+        let scheduled = self.night_at(jiff::Timestamp::now());
+        let mut manual = self.night_override.lock().unwrap();
+        if let Some((value, original, until)) = *manual {
+            if scheduled == original && std::time::Instant::now() < until { return value; }
+            *manual = None;
+        }
+        scheduled
+    }
+
+    pub(crate) fn manual_night(&self, on: bool) {
+        let scheduled = self.night_at(jiff::Timestamp::now());
+        *self.night_override.lock().unwrap() = (on != scheduled).then_some((
+            on, scheduled, std::time::Instant::now() + std::time::Duration::from_secs(8*3600)
+        ));
+        self.apply_night(on);
     }
 
     pub fn night_at(&self, ts: jiff::Timestamp) -> bool {
@@ -613,9 +631,6 @@ impl Runtime {
 
     /// Переходы день/ночь: громкость и вспышка кольца. Раз в 30 с.
     async fn night_loop(self: Arc<Self>) {
-        if !self.cfg.night.enabled {
-            return;
-        }
         let mut was = self.is_night();
         let mut tick = tokio::time::interval(Duration::from_secs(30));
         loop {
@@ -626,26 +641,30 @@ impl Runtime {
             }
             was = now;
             tracing::info!(night = now, "{}", crate::tr!("ночной режим", "night mode"));
-            // Ночь только убавляет до ночного уровня, утро только прибавляет до
-            // дневного: громкость, выставленную человеком в нужную сторону, не трогаем.
-            let (min, max) = if now {
-                (None, self.cfg.night.volume)
-            } else {
-                (self.cfg.night.day_volume, None)
-            };
-            if min.is_some() || max.is_some() {
-                let _ = self.events.send(DeviceEvent::VolumeLimit {
-                    min: min.map(|l| l as f32 / 10.0),
-                    max: max.map(|l| l as f32 / 10.0),
-                });
-            }
-            if now && self.cfg.led.night {
-                self.led(
-                    "",
-                    serde_json::json!({"pattern": "pulse",
-                    "colors": [[90, 0, 160]], "periodMs": 1500, "ttlSec": 3}),
-                );
-            }
+            self.apply_night(now);
+        }
+    }
+
+    fn apply_night(&self, now: bool) {
+        // Ночь только убавляет до ночного уровня, утро только прибавляет до
+        // дневного: громкость, выставленную человеком в нужную сторону, не трогаем.
+        let (min, max) = if now {
+            (None, self.cfg.night.volume)
+        } else {
+            (self.cfg.night.day_volume, None)
+        };
+        if min.is_some() || max.is_some() {
+            let _ = self.events.send(DeviceEvent::VolumeLimit {
+                min: min.map(|l| l as f32 / 10.0),
+                max: max.map(|l| l as f32 / 10.0),
+            });
+        }
+        if now && self.cfg.led.night {
+            self.led(
+                "",
+                serde_json::json!({"pattern": "pulse",
+                "colors": [[90, 0, 160]], "periodMs": 1500, "ttlSec": 3}),
+            );
         }
     }
 

@@ -209,6 +209,12 @@ function control(f, m) {
   return w;
 }
 
+function updateSettingsEngine(engine) {
+  if (!engine || S.engine === engine) return;
+  S.engine = engine;
+  renderSettings();
+}
+
 function settingRow(key) {
   const f = fieldOf(key);
   const m = META[key] || { t: key, s: "" };
@@ -225,7 +231,14 @@ function settingRow(key) {
     ch.append(rs);
     title.append(ch);
   }
-  t.append(title, el("div", m.s, "set-sub"));
+  let hint = m.s;
+  if (S.engine === "chatgpt") {
+    if (key === "assistant.local_commands") hint = $t("Локальные команды на немецком после активации. Другие вопросы передаются ChatGPT.");
+    if (key === "pipeline.silence_ms") hint += " " + $t("Также для локальных команд.");
+    if (["assistant.follow_up_question_s", "pipeline.barge_in", "pipeline.max_utterance_s", "pipeline.vad_rms", "assistant.confirm_after_external"].includes(key))
+      hint += " " + $t("Не влияет на ChatGPT Voice.");
+  }
+  t.append(title, el("div", hint, "set-sub"));
   r.append(t, control(f, m));
   return r;
 }
@@ -245,7 +258,12 @@ function renderSettings() {
     const sw = { setNight: "night.enabled", setBudget: "budget.enabled" }[id];
     const nf = sw ? fieldOf(sw) : null;
     const off = nf && !nf.value;
-    keys.forEach((k, i) => {
+    const visible = (id === "setRecog" || id === "setModel") && S.engine && S.engine !== "pipeline" ? [] : keys;
+    if (!visible.length) {
+      box.replaceChildren(el("p", $t("Эти настройки доступны только для Pipeline."), "hint"));
+      return;
+    }
+    visible.forEach((k, i) => {
       const row = settingRow(k);
       if (off && i > 0) row.classList.add("off");
       card.append(row);

@@ -435,6 +435,26 @@
         <p class="muted">«Авто» — основная, при сбое запасная. Ручной выбор действует, пока не вернёте «Авто» (голосом или здесь).</p>
       </details>
     </section>
+    <section class="card" id="voskPanel" hidden>
+      <div class="row"><h2>Vosk · Deutsch</h2>
+        <label class="switch"><input id="voskOn" type="checkbox" aria-label="Vosk"><span></span></label>
+      </div>
+      <p class="muted" id="voskLive" role="status"></p>
+      <div class="set-row">
+        <label for="voskLevel" id="voskLevelLabel"></label>
+        <div class="row"><input id="voskLevel" type="range" min="1" max="10" step="1"><output id="voskValue" for="voskLevel"></output></div>
+      </div>
+      <p class="hint" id="voskHelp"></p>
+      <details class="more"><summary id="voskAliasTitle"></summary>
+        <div class="set-row wide">
+          <label for="voskAliases" class="hint" id="voskExample"></label>
+          <textarea id="voskAliases" rows="3" maxlength="4000" placeholder="Feierabend = Radio aus"></textarea>
+          <button type="button" class="btn" id="voskSave"></button>
+        </div>
+      </details>
+      <details class="more"><summary id="voskStationTitle"></summary><ol id="voskStations"></ol></details>
+      <details class="more"><summary id="voskHistoryTitle"></summary><div id="voskHistory" class="hint"></div></details>
+    </section>
 
     <div id="bundles"></div>
 

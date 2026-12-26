@@ -1177,6 +1177,87 @@ function checkView() {
 
 // ---------- вкладки ----------
 
+// The recognizer is a local preprocessor, independent of the cloud engine picker.
+const voskPanel = (() => {
+  const tr = (de,en,ru) => LANG === "de" ? de : LANG === "ru" ? ru : en;
+  const labels = {
+    ready:tr("Bereit","Ready","Готов"), inactive:tr("Inaktiv","Inactive","Неактивно"),
+    loading:tr("Lädt…","Loading…","Загрузка…"), listening:tr("Hört zu","Listening","Слушает"),
+    radio:"Radio", volume:tr("Lautstärke","Volume","Громкость"), timer:tr("Timer","Timer","Таймер"),
+    alarm:tr("Wecker","Alarm","Будильник"), night:tr("Nachtmodus","Night mode","Ночной режим"),
+    sleep:tr("Einschlafklang","Sleep sound","Звук для сна"), stop:tr("Stopp","Stop","Стоп"),
+    unknown:tr("Kein Befehl","No match","Нет команды"), uncertain:tr("Nicht sicher erkannt","Uncertain","Не распознано"),
+    error:tr("Erkennungsfehler","Recognition error","Ошибка распознавания")
+  };
+  const on=$("voskOn"), level=$("voskLevel"), aliases=$("voskAliases"), save=$("voskSave");
+  let options, poll, busy=false, version=0, stationKey="";
+  $("voskLevelLabel").textContent=tr("Empfindlichkeit","Sensitivity","Чувствительность");
+  $("voskAliasTitle").textContent=tr("Eigene Sprachbefehle","Custom commands","Свои команды");
+  $("voskExample").textContent=tr("Eine Zeile pro Befehl. Beispiel","One per line. Example","Одна команда в строке. Пример")+" · Feierabend = Radio aus";
+  save.textContent=tr("Speichern","Save","Сохранить");
+  $("voskHelp").textContent=tr(
+    "Nach „Hey Jarvis“ oder Tastendruck. Höhere Werte erkennen leisere Sprache. Probiere „Radio aus“, „Nächster Sender“, „Sender Nummer drei“, „Wecker auf sieben Uhr“ oder „Spiel Regen“. Andere Anfragen gehen an ChatGPT.",
+    "After wake-up or button press. Higher settings detect quieter speech. Try “Radio aus” or “Sender Nummer drei”. Other requests go to ChatGPT.",
+    "После слова или кнопки. Чем выше значение, тем тише можно говорить. Пример: «Radio aus». Остальные запросы идут в ChatGPT.");
+  function render(d, reset=false) {
+    $("voskPanel").hidden=!d.installed;
+    if (!d.installed) return;
+    if (reset || !options) {
+      options=d.options;
+      on.checked=options.enabled;
+      level.value=options.sensitivity;
+      $("voskValue").textContent=level.value;
+      if (!reset) aliases.value=options.aliases.map(pair=>pair.join(" = ")).join("\n");
+    }
+    const state=!d.allowed ? tr("Deutsch und Kurzbefehle unter Gespräch aktivieren","Enable German and local commands","Включите немецкий язык и быстрые команды")
+      : !d.options.enabled ? tr("Aus","Off","Выкл.") : labels[d.status];
+    $("voskLive").textContent=[state,d.rss_kb && Math.round(d.rss_kb/1024)+" MiB RAM",
+      tr("Lokal erkannt","Local matches","Локально")+" "+d.hits+"/"+d.total+(d.total?" ("+Math.round(100*d.hits/d.total)+" %)":"")].filter(Boolean).join(" · ");
+    const key=JSON.stringify(d.stations);
+    if(key!==stationKey){
+      stationKey=key;
+      $("voskStationTitle").textContent=tr("Sender per Nummer","Station numbers","Номера станций")+" ("+d.stations.length+")";
+      $("voskStations").replaceChildren(...d.stations.map(s=>el("li",s)));
+    }
+    $("voskHistoryTitle").textContent=tr("Letzte Erkennungen","Recent results","История")+" ("+d.rows.length+")";
+    $("voskHistory").replaceChildren(...d.rows.map(r=>el("p",new Date(r.at*1000).toLocaleTimeString(LOC)+" · "+labels[r.label]+
+      (!r.local?" → ChatGPT":r.ok?" ✓":" ×"))));
+  }
+  async function refreshPanel(){
+    if (busy || document.hidden || $("tabVoice").hidden) return;
+    const seq=++version;
+    try {const d=await api("GET","api/vosk"); if(seq===version)render(d);}
+    catch(e){if(seq===version)$("voskLive").textContent=e.message;}
+  }
+  async function change(patch){
+    if (!options || busy) return;
+    busy=on.disabled=level.disabled=save.disabled=true;
+    ++version;
+    try{
+      const data=await api("POST","api/vosk",{...options,...patch});
+      render(data,true);
+      if(patch.aliases)toast(tr("Gespeichert","Saved","Сохранено"));
+    }catch(e){
+      on.checked=options.enabled;
+      level.value=options.sensitivity;
+      $("voskValue").textContent=level.value;
+      toast(e.message);
+    }finally{busy=on.disabled=level.disabled=save.disabled=false;}
+  }
+  on.onchange=()=>change({enabled:on.checked});
+  level.oninput=()=>$("voskValue").textContent=level.value;
+  level.onchange=()=>change({sensitivity:Number(level.value)});
+  save.onclick=()=>{
+    const pairs=aliases.value.split("\n").filter(s=>s.trim()).map(s=>s.split("=").map(v=>v.trim()));
+    if(pairs.some(p=>p.length!==2 || !p[0] || !p[1]))return toast("Feierabend = Radio aus");
+    change({aliases:pairs});
+  };
+  return active=>{
+    clearInterval(poll);
+    if(active){refreshPanel();poll=setInterval(refreshPanel,4000);}
+  };
+})();
+
 const TABS = { main: "tabMain", alarms: "tabAlarms", voice: "tabVoice", talk: "tabTalk", recog: "tabRecog", model: "tabModel", night: "tabNight", radio: "tabRadio", music: "tabMusic", spend: "tabSpend", journal: "tabJournal", res: "tabRes", system: "tabSystem", keys: "tabKeys" };
 
 function showTab(name) {
@@ -1196,6 +1277,7 @@ function showTab(name) {
   $("navBtn").setAttribute("aria-expanded", "false");
   if (name === "spend" && typeof loadSpend === "function") loadSpend();
   if (["talk", "recog", "model", "night", "spend"].includes(name) && typeof loadSettings === "function") loadSettings();
+  voskPanel(name === "voice");
   if (name === "voice" && !V.edit) loadBundles();
   if (name === "radio") loadRadio();
   if (name === "alarms" && typeof loadAlarms === "function") loadAlarms();

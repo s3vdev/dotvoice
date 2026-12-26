@@ -197,6 +197,10 @@ function render(s) {
     );
     sel.value = e.engine || "auto";
   }
+  if (typeof updateSettingsEngine === "function") {
+    const active = e.engine === "auto" ? (s.bundles?.primary?.engine || e.default) : e.engine;
+    updateSettingsEngine(active);
+  }
   if (typeof renderVoiceStatus === "function") renderVoiceStatus(s.bundles || {});
 
   const ul = $("timers");

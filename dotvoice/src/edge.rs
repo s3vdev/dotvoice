@@ -210,6 +210,7 @@ pub async fn serve(cfg: Arc<EdgeSection>, rt: Arc<Runtime>) -> Result<()> {
             cfg.listen
         )
     );
+    engine::offline_de::warm(&rt);
     let edge = Arc::new(Edge {
         cfg,
         rt: Arc::clone(&rt),
@@ -1076,8 +1077,12 @@ impl Edge {
             let n = pacer::due(started, Instant::now(), sent, MUSIC_LEAD);
             pacer::note_due(n, sent, MUSIC_LEAD, crate::trs!("музыка", "music"));
             for _ in 0..n {
-                self.send_data(pacer::frame(kind, &pacer.next_period()))
-                    .await;
+                let mut period = pacer.next_period();
+                // Keep the stream clock running but remove radio bleed during local ASR.
+                if self.rt.vosk.listening.load(std::sync::atomic::Ordering::Relaxed) {
+                    period.fill(0);
+                }
+                self.send_data(pacer::frame(kind, &period)).await;
                 sent += 1;
             }
         }
@@ -1323,7 +1328,9 @@ impl Edge {
                     Some(mut pcm) = spk_rx.recv() => {
                         voice_lev.process(&mut pcm);
                         pacer.feed(&pcm);
-                        window.on_audio();
+                        if !window.chatgpt {
+                            window.on_audio();
+                        }
                     }
                     Some(ev) = evt_rx.recv() => match ev {
                         ServerMsg::Interrupt => {
@@ -1354,6 +1361,7 @@ impl Edge {
                                 "{}",
                                 crate::tr!("edge: движок готов", "edge: engine ready")
                             );
+                            window.chatgpt = engine == EngineKind::Chatgpt.as_str();
                             if engine == EngineKind::ChatgptDot.as_str() {
                                 let max = Duration::from_secs(cfg.max_dot_call_s as u64);
                                 window.restart_limit(Instant::now(), max);
@@ -1390,12 +1398,21 @@ impl Edge {
                                 last_audible = Some(Instant::now());
                                 if Instant::now() >= tone_until {
                                     last_speech = last_audible;
+                                    if window.chatgpt {
+                                        window.on_audio();
+                                    }
                                 }
                             }
                             edge.send_data(pacer::speaker_frame(&period)).await;
                             sent += 1;
                         }
-                        let playing = pacer.is_playing();
+                        // WebRTC may keep sending silent packets. Start the
+                        // follow-up clock from audible speech, not buffer occupancy.
+                        let playing = if window.chatgpt {
+                            last_speech.is_some_and(|t| t.elapsed() < pacer::PERIOD * 2)
+                        } else {
+                            pacer.is_playing()
+                        };
                         // Микрофон слышит колонку, пока звук слышен (не тишина в хвосте
                         // ответа), плюс запас Echo и хвост эха в комнате.
                         let busy = last_audible

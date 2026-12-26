@@ -5,6 +5,7 @@
 pub mod chatgpt;
 pub mod gemini;
 pub mod mock;
+pub(crate) mod offline_de;
 pub mod openai_rt;
 pub mod pipeline;
 pub mod providers;
@@ -282,6 +283,9 @@ pub async fn run_call(params: CallParams, mut io: EngineIo) {
         &params.trigger,
         params.wake_model.as_deref(),
     );
+    if rt.slot_kind(primary) == Some(EngineKind::Chatgpt) && offline_de::handle(&params, &mut io).await {
+        return;
+    }
     let chain = rt.chain_slots(primary);
     let budget_hit = rt.budget.exceeded();
     let mut tried_any = false;

@@ -482,7 +482,79 @@ fn call_dot(t: &str) -> bool {
     named
 }
 
+fn german_number(word: &str) -> Option<u64> {
+    let names = ["null", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben",
+                 "acht", "neun", "zehn", "elf", "zwölf"];
+    match word {
+        "ein" | "eine" => Some(1),
+        "fünfzehn" => Some(15),
+        "zwanzig" => Some(20),
+        "dreißig" => Some(30),
+        _ => word.parse().ok().or_else(|| names.iter().position(|&n| n == word).map(|i| i as u64)),
+    }
+}
+
+// Strict subset for user transcripts. Never dispatch arbitrary toolbox actions.
+pub fn german_command(text: &str) -> Option<Intent> {
+    let normalized = normalize(text);
+    let t = normalized.strip_prefix("bitte ").unwrap_or(&normalized);
+    let t = t.strip_suffix(" bitte").unwrap_or(t);
+    match t {
+        "radio aus" | "musik aus" | "stopp" | "stoppe das radio" | "mach das radio aus" =>
+            return Some(Intent::Music(MusicAction::Stop)),
+        "leiser" | "mach leiser" | "mach etwas leiser" => return Some(Intent::Volume(Volume::Down)),
+        "lauter" | "mach lauter" | "mach etwas lauter" => return Some(Intent::Volume(Volume::Up)),
+        _ => {}
+    }
+    if let Some(level) = t.strip_prefix("lautstärke auf ").or_else(|| t.strip_prefix("lautstärke ")) {
+        return german_number(level).filter(|n| *n <= 10).map(|n| Intent::Volume(Volume::Set(n as u8)));
+    }
+    let timer = ["stell einen timer auf ", "stelle einen timer auf ", "timer auf ", "timer für "]
+        .iter().find_map(|prefix| t.strip_prefix(*prefix));
+    if let Some(duration) = timer {
+        let (n, unit) = duration.split_once(' ')?;
+        let factor = match unit {
+            "sekunde" | "sekunden" => 1,
+            "minute" | "minuten" => 60,
+            "stunde" | "stunden" => 3600,
+            _ => return None,
+        };
+        let secs = german_number(n)?.checked_mul(factor)?;
+        return (1..=86400).contains(&secs).then(|| Intent::SetTimer { secs, label: String::new() });
+    }
+    let name = t.strip_prefix("spiel ").or_else(|| t.strip_prefix("spiele "))
+        .or_else(|| t.strip_prefix("mach ")?.strip_suffix(" an"))
+        .or_else(|| t.strip_prefix("schalte ")?.strip_suffix(" ein"))?;
+    let name = name.strip_prefix("das ").unwrap_or(name);
+    if !name.starts_with("radio ") && name != "radio" && !name.starts_with("wdr ")
+        && !matches!(name, "1live" | "eins live" | "1 live") {
+        return None;
+    }
+    let query = match name {
+        "radio" => String::new(),
+        "eins live" | "1 live" => "1live".into(),
+        _ => name.split_whitespace().map(|w| german_number(w).map(|n| n.to_string())
+            .unwrap_or_else(|| w.to_string())).collect::<Vec<_>>().join(" "),
+    };
+    Some(Intent::PlayRadio { query, minutes: None })
+}
+
+#[test]
+fn german_commands_are_explicit() {
+    assert_eq!(german_command("Mach WDR zwei an!"), Some(Intent::PlayRadio { query: "wdr 2".into(), minutes: None }));
+    assert_eq!(german_command("Spiel Radio Berg."), Some(Intent::PlayRadio { query: "radio berg".into(), minutes: None }));
+    assert_eq!(german_command("Radio aus"), Some(Intent::Music(MusicAction::Stop)));
+    assert_eq!(german_command("Mach etwas leiser"), Some(Intent::Volume(Volume::Down)));
+    assert!(matches!(german_command("Stell einen Timer auf zehn Minuten"), Some(Intent::SetTimer { secs: 600, .. })));
+    for t in ["Was spielt Radio Berg?", "Mach das Licht an", "Timer auf 0 Minuten", "Lautstärke auf 11", "Bitte nicht lauter"] {
+        assert_eq!(german_command(t), None);
+    }
+}
+
 pub fn parse(text: &str) -> Option<Intent> {
+    if let Some(command) = german_command(text) {
+        return Some(command);
+    }
     let t = normalize(text);
     if t.is_empty() {
         return None;

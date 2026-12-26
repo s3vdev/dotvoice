@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 #[derive(Debug, Clone, PartialEq)]
 pub enum DcEvent {
     State(String),
+    UserCommand(crate::intents::Intent),
     Goodbye { reason: String, detail: String },
     Error(String),
     Other(String),
@@ -63,6 +64,14 @@ pub fn parse(raw: &str) -> Option<DcEvent> {
         .to_string();
     let payload = obj.get("payload").filter(|p| p.is_object()).unwrap_or(&obj);
     Some(match kind.as_str() {
+        // Only a completed input transcription, never assistant output or deltas.
+        "conversation.item.input_audio_transcription.completed" => {
+            let text = payload.get("transcript")?.as_str()?;
+            if text.len() > 160 || payload.get("role").is_some_and(|r| r != "user") {
+                return None;
+            }
+            DcEvent::UserCommand(crate::intents::german_command(text)?)
+        }
         "state_update" => DcEvent::State(code(payload, "new_state", STATES)),
         "goodbye" => DcEvent::Goodbye {
             reason: code(payload, "reason", REASONS),
@@ -134,4 +143,13 @@ mod tests {
         let inner: Value = serde_json::from_str(v["data"].as_str().unwrap()).unwrap();
         assert_eq!(inner["payload"]["action"], "stop_speaking");
     }
+}
+
+#[test]
+fn commands_require_final_user_input() {
+    let kind = "conversation.item.input_audio_transcription.completed";
+    let input = json!({"type":kind,"transcript":"Spiel Radio Berg"});
+    assert!(matches!(parse(&envelope(input.clone())), Some(DcEvent::UserCommand(_))));
+    assert_eq!(parse(&json!({"type":kind,"role":"assistant","transcript":"Radio aus"}).to_string()), None);
+    assert!(!matches!(parse(r#"{"type":"response.audio_transcript.done","transcript":"Radio aus"}"#), Some(DcEvent::UserCommand(_))));
 }

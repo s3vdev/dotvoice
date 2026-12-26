@@ -70,6 +70,10 @@ function i18nPage() {
 }
 
 const EN = {
+  "Локальные команды на немецком после активации. Другие вопросы передаются ChatGPT.": "Local German commands after activation. Other requests go to ChatGPT.",
+  "Также для локальных команд.": "Also used for local commands.",
+  "Не влияет на ChatGPT Voice.": "Does not affect ChatGPT Voice.",
+  "Эти настройки доступны только для Pipeline.": "These settings are only available for the Pipeline engine.",
   "% · ядер": "% · cores",
   "(15 мин)": "(15 min)",
   "(копия)": "(copy)",
@@ -971,6 +975,10 @@ const EN = {
 };
 
 const DE = {
+  "Локальные команды на немецком после активации. Другие вопросы передаются ChatGPT.": "Direkt nach der Aktivierung lokal erkannt, z. B. „Spiel Radio Berg“, „Radio aus“, „Mach leiser“ oder „Timer auf zehn Minuten“. Andere Anfragen gehen an ChatGPT.",
+  "Также для локальных команд.": "Gilt auch für die lokale Befehlserkennung.",
+  "Не влияет на ChatGPT Voice.": "Hat bei ChatGPT Voice keine Wirkung.",
+  "Эти настройки доступны только для Pipeline.": "Diese Einstellungen gelten nur für die Pipeline-Engine.",
   "% · ядер": "% · Kerne",
   "(15 мин)": "(15 Min.)",
   "(копия)": "(Kopie)",
